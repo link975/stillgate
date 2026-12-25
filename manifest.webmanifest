@@ -1,0 +1,13 @@
+{
+  "name": "风隙庭院 · Stillgate",
+  "short_name": "风隙庭院",
+  "lang": "zh-CN",
+  "id": "./",
+  "scope": "./",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "theme_color": "#111525",
+  "background_color": "#111525",
+  "icons": [{"src":"./icon.png", "sizes":"512x512", "type":"image/png"}]
+}
