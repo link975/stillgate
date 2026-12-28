@@ -74,9 +74,9 @@ addEventListener('load',async()=>{
 </script>
 </head><body><div id="startInfo"><b>风隙庭院</b><span>Loading Stillgate...</span></div><main><canvas width="576" height="324"></canvas>
 <nav><button id="sound" aria-label="音效"><svg viewBox="0 0 16 16"><path d="M1 6h3l4-4v12l-4-4H1zM10 5h2v6h-2zm3-2h2v10h-2z"/><path id="slash" hidden d="M0 1l1-1 15 15-1 1z" fill="#ff8050"/></svg></button><button id="screen" hidden></button><button id="pause" aria-label="暂停"><svg viewBox="0 0 16 16"><path d="M3 2h4v12H3zm6 0h4v12H9z"/></svg></button></nav>
-<div id="hint">左侧滑动摇杆 · 斜上推 + 跳　｜　长按射击蓄力</div>
+<div id="hint">地面冲刺时摇杆向下 · 松开小跳</div>
 <div id="touch"><div id="pad" aria-label="移动摇杆"><div id="knob"></div></div><button id="skill" data-key="KeyI">光</button><button id="dash" data-key="KeyL">冲</button><button id="shoot" data-key="KeyJ">射</button><button id="jump" data-key="KeyK">跳</button></div>
-<div id="modal" hidden><article><small>STILLGATE / 3.5.6</small><h1 id="title">风隙庭院</h1><div id="status"></div><p>左手推摇杆移动，贴墙可上下滑动<br>斜上推 + 跳 / 冲，起跳后可接两次冲刺<br>点射或按住蓄力，能量满后按「光」释放激光</p><button id="resume">继续</button><button id="restart">重新挑战</button></article></div>
+<div id="modal" hidden><article><small>STILLGATE / 3.6.1</small><h1 id="title">风隙庭院</h1><div id="status"></div><p>地面冲刺时下推或斜下推潜行，松开小跳<br>斜上推 + 跳 / 冲，起跳后可接两次冲刺<br>点射或按住蓄力，能量满后按「光」释放激光</p><button id="resume">继续</button><button id="restart">重新挑战</button></article></div>
 </main><script>
 'use strict';
 const $=s=>document.querySelector(s),cv=$('canvas'),c=cv.getContext('2d',{alpha:false}),W=576,H=324,floor=268,atlas={
@@ -151,7 +151,7 @@ function oval(x,y,w,h,col){for(let i=-h;i<=h;i++){let a=r(w*Math.sqrt(1-i*i/(h*h
 const held=new Set(),down=(...keys)=>keys.some(k=>held.has(k));
 let p,shots,parts,clouds,marks,ghosts,bells,paused=false,hud=true,mute=false,ac=null,clock=0,shake=0,tip=0,jumpBuf=0,dashBuf=0,used=false;
 const BASE=145, SPRINT=1.5, CHARGE_TIME=.65, NORMAL=10, MAX_POWER=10;
-const jumpPhysics={launch:525,cut:310,rise:1470,fall:1780,terminal:605};
+const jumpPhysics={launch:525,cut:310,surface:235,rise:1470,fall:1780,terminal:605};
 const DASH_SPEED=517,DASH_TIME=.155,BODY_WIDTH=28,ORB_X=17,ORB_Y=13;
 let queue,beam,numbers,laserBuf;
 // Linear braking: the area under the velocity curve is exactly the requested travel.
@@ -182,11 +182,12 @@ function launchSlant(side){
 }
 function clearInput(){clearPhone();
  lastSide=p.jumpAim=0;steerUntil=upUntil=-1;
- held.clear();jumpBuf=dashBuf=laserBuf=p.charge=0;queue=[];
+ // Losing focus is not a deliberate release of the swim button.
+ p.swim=false;held.clear();jumpBuf=dashBuf=laserBuf=p.charge=0;queue=[];
  for(const b of document.querySelectorAll('.held'))b.classList.remove('held');
 }
 function reset(){
- p={x:146,y:floor,v:0,vy:0,kick:0,brake:0,face:1,ground:true,hp:5,hurt:0,inv:0,wall:0,detach:0,jumpAim:0,jumpKey:null,slant:0,charges:2,dash:0,diagonal:false,evade:0,sprint:0,land:0,run:0,rest:0,air:0,shot:0,ink:100,last:-1,refill:false,frame:0,energy:0,charge:0};
+ p={x:146,y:floor,v:0,vy:0,kick:0,brake:0,face:1,ground:true,hp:5,hurt:0,inv:0,wall:0,detach:0,jumpAim:0,jumpKey:null,slant:0,charges:2,dash:0,diagonal:false,swim:false,wake:[],evade:0,sprint:0,land:0,run:0,rest:0,air:0,shot:0,ink:100,last:-1,refill:false,frame:0,energy:0,charge:0};
  shots=[];parts=[];clouds=[];ghosts=[];marks=[];numbers=[];beam=null;
  newDuel();
  clock=shake=tip=0;used=false;clearInput();
@@ -198,7 +199,7 @@ function press(k){
  }
  const side=jumpSide();
  if(k==='KeyK'){
-  jumpBuf=.13;p.jumpAim=0;
+  jumpBuf=.13+(p.ground?p.dash:0);p.jumpAim=0;
  }
  // Latch the chord at the input event, even if Up is released before the next tick.
  if(down('KeyK')&&side&&(jumpBuf>0||clock<=steerUntil)&&
@@ -219,7 +220,7 @@ function release(k){
  }
 }
 function advanceJump(dt){
- if(p.jumpKey!=='boost'&&!down(p.jumpKey||'KeyK'))p.vy=Math.max(p.vy,-jumpPhysics.cut);
+ if(p.jumpKey==='KeyK'&&!down('KeyK'))p.vy=Math.max(p.vy,-jumpPhysics.cut);
  const gravity=p.vy<0?jumpPhysics.rise:jumpPhysics.fall;
  p.vy=Math.min(jumpPhysics.terminal,p.vy+gravity*dt);
  const slide=p.wall&&down('KeyS');
@@ -227,7 +228,10 @@ function advanceJump(dt){
  p.y+=p.vy*dt*(p.wall&&!slide&&p.vy>0?.5:1);
  if(p.y<=58){p.y=58;p.vy=Math.max(0,p.vy)}
 }
+// Only a grounded dash can enter ink; landing never arms it.
+function submerged(){return p.swim&&p.ground&&!p.dash&&p.hp>0}
 function updateCombat(dt){
+ const x0=p.x,wasLow=submerged();
  const dir=Number(down('KeyD'))-Number(down('KeyA'));
  for(const k of ['land','inv','hurt','detach','evade','shot'])p[k]=Math.max(0,p[k]-dt);
  p.charges=Math.min(2,p.charges+dt/.85+1e-10);
@@ -241,7 +245,7 @@ function updateCombat(dt){
   if(dir)p.face=dir;
   if(dashBuf>0&&p.charges>=1){
    steerUntil=upUntil=-1;
-   dashBuf=jumpBuf=p.jumpAim=0;p.charges-=1;p.dash=DASH_TIME;p.kick=0;p.evade=.215;p.hurt=p.wall=p.detach=p.slant=0;
+   p.swim=false;dashBuf=jumpBuf=p.jumpAim=0;p.charges-=1;p.dash=DASH_TIME;p.kick=0;p.evade=.215;p.hurt=p.wall=p.detach=p.slant=0;
    p.face=p.aim||dir||p.face;p.diagonal=!!((p.up||down('KeyW'))&&(p.aim||dir));
    if(p.jumpKey&&!p.ground){
     // Add one jump's worth of energy, preserving any remaining upward motion.
@@ -268,13 +272,13 @@ function updateCombat(dt){
   p.dash=Math.max(0,p.dash-dt);
   if(p.ground&&Math.random()<.48)emit(p.x,p.y-3,1,70,dust);
   if(!p.dash){
-   p.sprint=p.face;
+   p.swim=p.ground&&down('KeyS')&&jumpBuf<=0;p.sprint=p.face;
    if(p.jumpKey!=='boost')p.v=p.face*BASE*SPRINT;
    else if(Math.abs(p.v)>BASE*SPRINT)p.slant=Math.sign(p.v);
   }
  }else{
   if(p.sprint!==dir)p.sprint=0;
-  const speed=BASE*(p.sprint?SPRINT:1)*(p.charge>.1?.7:1);
+  const speed=BASE*(submerged()||p.sprint?SPRINT:1)*(p.charge>.1?.7:1);
   const takingOff=p.ground&&jumpBuf>0;
   const chord=down('KeyW')?jumpSide():0;
   const late=clock<=steerUntil&&p.vy<0&&!p.wall&&down('KeyK');
@@ -282,7 +286,7 @@ function updateCombat(dt){
   if(aim&&!p.kick){
    launchSlant(aim);
   }else if(!p.detach&&!p.kick){
-   const accel=(p.ground||p.slant&&dir!==p.slant?2300:1470)*dt;
+   const accel=(submerged()&&!dir?860:p.ground||p.slant&&dir!==p.slant?2300:1470)*dt;
    p.v+=clamp(dir*speed-p.v,-accel,accel);
    if(!p.slant)p.v=clamp(p.v,-speed,speed);
    if(Math.abs(p.v)<=speed)p.slant=0;
@@ -290,13 +294,17 @@ function updateCombat(dt){
   p.x+=p.v*dt;stepImpulse(dt);
   const edge=p.x<=23?-1:p.x>=553?1:0;
   p.wall=edge&&!p.detach&&dir!==-edge&&(!p.ground||down('KeyW'))?edge:0;
-  if(p.wall){p.v=p.slant=0;p.jumpKey=null;p.face=-edge;p.sprint=0;p.ground=false}
-  if((p.ground||p.wall)&&jumpBuf>0){
-   p.jumpKey='KeyK';
-   steerUntil=!p.wall&&!aim&&!p.kick&&down('KeyK')?clock+.09:-1;
+  if(p.wall){p.swim=false;p.v=p.slant=0;p.jumpKey=null;p.face=-edge;p.sprint=0;p.ground=false}
+  // A real jump takes precedence if K and the down release share a tick.
+  const surface=submerged()&&!down('KeyS')&&jumpBuf<=0;
+  if(surface||((p.ground||p.wall)&&jumpBuf>0)){
+   if(submerged())emit(p.x,floor-4,14,116,ink);
+   p.swim=false;p.jumpKey=surface?'surface':'KeyK';
+   steerUntil=!surface&&!p.wall&&!aim&&!p.kick&&down('KeyK')?clock+.09:-1;
    p.jumpAim=0;
    if(p.wall){p.v=-p.wall*192;p.detach=.12;p.wall=0}
-   jumpBuf=0;p.land=0;p.ground=false;p.air=0;p.vy=-jumpPhysics.launch;
+   jumpBuf=0;p.land=0;p.ground=false;p.air=0;
+   p.vy=-(surface?jumpPhysics.surface:jumpPhysics.launch);
    emit(p.x,p.y-3,9,83,dust);tone(202,542,.135,.042,'triangle');
   }
   if(!p.ground){
@@ -306,19 +314,27 @@ function updateCombat(dt){
    if(p.wall&&Math.random()<.22)emit(p.x+12*p.wall,p.y-7,1,34,dust);
    if(p.y>=floor){p.y=floor;p.vy=0;p.ground=true;p.jumpKey=null;p.wall=p.slant=0;p.land=.116;emit(p.x,p.y-1,12,98,dust);tone(105,48,.11,.045,'triangle')}
   }
-  if(p.ground&&Math.abs(p.v)>15){
+  if(p.ground&&!submerged()&&Math.abs(p.v)>15){
    const prev=Math.floor(p.run/4);p.run=(p.run+dt*Math.abs(p.v)/10)%8;p.rest=0;
    if(prev!==Math.floor(p.run/4)){emit(p.x-p.face*7,p.y-3,p.sprint?7:3,p.sprint?72:43,dust);tone(92,58,.055,.021,'triangle')}
   }else{p.rest+=dt;p.run=0}
  }
  p.x=clamp(p.x,23,553);
+ if(submerged()){
+  if(!wasLow){emit(p.x,floor-3,12,83,ink);tone(380,87,.11,.027,'sine')}
+  // Space crests by distance actually travelled, including recoil but not pushing a wall.
+  const d=Math.sign(p.x-x0),last=p.wake[p.wake.length-1];
+  if(d&&(!last||last.d!==d||Math.abs(p.x-last.x)>=14))p.wake.push({x:p.x,d,born:clock});
+ }
  while(queue.length&&queue[0].expires<clock)queue.shift();
  if(!p.dash){
   if(laserBuf>0&&p.energy===MAX_POWER)laser();
   else if(queue.length&&clock-p.last>=.14&&!p.refill&&(!beam||beam.t>.16))fire(queue.shift().charged);
  }
 }
-function muzzle(){const m=atlas.frames[pose()].muzzle;return {x:p.x+p.face*(m.x-32),y:p.y-56+m.y,d:p.face,t:0}}
+function muzzle(){
+ if(submerged())return {x:p.x+19*p.face,y:floor-11,d:p.face,t:0};
+ const m=atlas.frames[pose()].muzzle;return {x:p.x+p.face*(m.x-32),y:p.y-56+m.y,d:p.face,t:0}}
 function fire(charged){
  p.shot=.29;p.last=clock;p.ink=Math.max(0,p.ink-9);if(p.ink<9)p.refill=true;
  if(p.energy<MAX_POWER&&++p.energy===MAX_POWER){tone(660,660,.16);tone(988,988,.21,.04,'sine',.1)}
@@ -346,7 +362,8 @@ function drawEnergy(){
  }
  box(74,39,8,8,'#262b38');label('I',78,44,ready?'#ffdc68':'#b7bcc1',8);
  if(ready)label('I  READY',113,44,Math.sin(clock*9)>0?'#fff9d4':'#ffca57',10);
- if(p.sprint)label('» 1.5×',105,30,'#aeffdc',10);
+ if(submerged())label('潜行',102,30,'#ffcc70',10);
+ else if(p.sprint)label('» 1.5×',105,30,'#aeffdc',10);
 }
 function drawDamage(){
  for(const a of numbers){
@@ -357,10 +374,44 @@ function drawDamage(){
  }
  c.globalAlpha=1;
 }
+// World-space waves roll backwards and break even after a jump or reversal.
+const wakeLife=.32;
+function drawWake(){
+ for(const w of p.wake){
+  const u=clamp((clock-w.born)/wakeLife,0,1),h=r((1-u)*(7+13*Math.sin(5*u))),x=w.x-w.d*(14+u*14);
+  c.save();c.translate(r(x),floor);c.scale(w.d,1);c.globalAlpha=Math.min(1,(1-u)*2);
+  box(-13,-1,28,2,'#ae4227');box(-10,-2,25,2,'#ff8825');
+  if(h>=4){
+   const tip=-4-r(7*u);
+   poly('#a63b26',-11,0,-4,-3,-2,-h*.52,tip+1,-h+3,tip-5,-h+4,tip-3,-h,tip+2,-h-1,2,-h*.84,5,-4,12,-2,16,0);
+   poly('#ff7423',-9,-1,-2,-4,-1,-h*.59,tip+1,-h+2,tip-4,-h+3,tip-2,-h,tip+2,-h,2,-h*.72,5,-3,14,-1);
+   linePx(tip-3,-h+1,tip+2,-h,'#fff4b0',2);linePx(tip+2,-h,1,-h*.75,'#ffcf51',2);
+   linePx(1,-h*.7,6,-3,'#ffab36',2);box(tip-5,-h+3,2,2,'#ff9826');
+   box(tip-6,-h-r(5*Math.sin(Math.PI*u)),2,2,'#ffac38');box(tip-9,-h-2,2,1,'#fff5b3');
+  }
+  box(2,-2,6,1,'#fff2a7');c.restore();
+ }
+}
+function drawSwimmer(){
+ const bob=r(Math.sin(clock*(Math.abs(p.v)>10?24:6))),K='#2c2134',red='#bb4229',orange='#ff7d28',gold='#ffbf4b';
+ c.save();c.translate(r(p.x),floor);c.scale(p.face,1);
+ // Low ink mantle, trailing locks, white ear cup and a narrow goggle slit.
+ oval(0,-1,21,2,red);oval(0,-2,19,2,orange);
+ poly(K,-22,-2,-12,-7,-18,-8+bob,-7,-10+bob,0,-15+bob,9,-16+bob,16,-11+bob,19,-4,14,0,-10,0);
+ poly(red,-21,-2,-7,-7,-14,-8+bob,1,-13+bob,10,-13+bob,17,-6,15,-1,-9,-1);
+ poly(orange,-18,-3,-8,-7,-12,-8+bob,-3,-10+bob,2,-14+bob,9,-14+bob,15,-10+bob,17,-4,8,-2,-5,-3,-1,-6);
+ box(-11,-3,8,1,gold);box(-20,0,9,1,gold);box(5,-1,11,1,'#ffdc62');
+ c.translate(0,bob);linePx(-4,-10,2,-14,gold,2);box(2,-14,6,2,gold);box(4,-14,3,1,'#fff9c8');
+ poly(K,2,-10,9,-8,16,-10,16,-5,10,-4,3,-5);box(8,-8,6,3,'#fff3c6');box(11,-8,2,3,K);
+ oval(-2,-8,5,5,K);oval(-2,-8,4,4,'#9fa3b1');oval(-3,-9,3,3,'#fffbe8');box(-4,-10,3,4,'#57516a');box(-3,-9,2,2,'#82f7eb');
+ if(p.charge>.1||p.shot>0){box(13,-14-bob,7,6,K);box(14,-13-bob,5,3,'#a6d74b');box(18,-13-bob,2,4,'#2c7560')}
+ c.restore();
+}
 function drawCombat(){
  if(p.charge>.1&&!p.dash){
   const s=muzzle(),full=p.charge>=CHARGE_TIME,f=p.charge/CHARGE_TIME;
-  box(p.x-14,p.y-55,28,5,'#2a273c');box(p.x-13,p.y-54,r(f*26),3,full?'#fff5a0':'#ff9e42');
+  const y=p.y-(submerged()?27:55);
+  box(p.x-14,y,28,5,'#2a273c');box(p.x-13,y+1,r(f*26),3,full?'#fff5a0':'#ff9e42');
   const size=r(f*5)+1;oval(s.x,s.y,size+1,size+1,'#fa7228');oval(s.x,s.y,size,size,full?'#fffbd3':'#ffc04c');
   for(let j=0;j<5;j++){const a=clock*7+1.257*j;box(s.x+Math.cos(a)*(size+3),s.y+Math.sin(a)*(size+3),2,2,'#fff3a7')}
  }
@@ -410,10 +461,42 @@ function linePx(x,y,u,v,col,size=1){let n=Math.max(1,Math.ceil(Math.max(Math.abs
 // Precompute the flash tint once instead of applying a Canvas filter per pixel span.
 const steel=['#101224','#1d2039','#2d3352','#515e82','#929fc1','#d5e9f4','#f7fcf6','#15336a','#225aa1','#4e98dc','#8debff','#f398fb','#d5ac68','#fff0c2'];
 const brightSteel=steel.map(hex=>hex.replace(/[0-9a-f]{2}/gi,s=>Math.min(255,2*parseInt(s,16)).toString(16).padStart(2,'0')));
+// Echo of the empty helm, dissolving into strips of cold mist behind the mantle.
+function oathMist(t,amount){
+ c.save();c.globalAlpha=amount;
+ const drift=r(3*Math.sin(t*1.8));
+ c.save();c.translate(-10+drift,-4+r(2*Math.sin(t*2.7)));
+ poly('#aedbfa57',-77,-48,-56,-108,-61,-129,-33,-113,-19,-124,-16,-151,-4,-176,1,-158,15,-145,21,-151,15,-124,30,-115,47,-126,42,-102,65,-58,33,-82,18,-43,-11,-66,-55,-36,-45,-76);
+ poly('#ecfcff80',-21,-118,-13,-150,-4,-170,-3,-154,12,-144,18,-147,12,-128,2,-113,0,-127,-9,-141,-6,-117);
+ poly('#46639788',-9,-144,3,-136,15,-144,10,-132,3,-122,1,-132);
+ linePx(-5,-140,2,-136,'#e4ffff',2);linePx(6,-136,11,-140,'#e4ffff',2);
+ poly('#dfffffc2',-4,-174,0,-157,11,-145,0,-151,-7,-164,-13,-150);
+ for(const s of [-1,1]){
+  c.save();c.scale(s,1);
+  poly('#effbff80',10,-114,24,-115,47,-127,42,-111,62,-73,33,-100,35,-114,24,-106);
+  linePx(22,-115,46,-127,'#d6f8ffaf');linePx(43,-108,52,-88,'#adf7ffae',2);c.restore();
+ }
+ c.restore();
+ for(let j=0;j<26;j++){
+  const u=(t*.47+j*.381)%1,side=j%2?1:-1,x=side*(28+j*17%55)+8*Math.sin(j+7*u),y=-8-u*145;
+  c.globalAlpha=amount*Math.sin(Math.PI*u)*.74;
+  box(x,y,j%3+1,2+j%6,'#e6ffff');if(j%4===0)linePx(x,y+5,x-side*5,y+24,'#c5efff96');
+ }
+ for(let i=0;i<16;i++){
+  const u=(t*.54+i*.317)%1,x=(i%2?1:-1)*(18+u*85),y=-3-(i%5)*3-7*u;
+  c.globalAlpha=amount*(1-u)*.58;oval(x,y,12+i%4*4,3+i%7,'#d6edff');
+ }
+ c.restore();
+}
 function knight(b,t){
  const [K,D,N,S,M,L,W,U,B,F,ice,violet,G,spark]=b.flash>0?brightSteel:steel,T=b.hp<=500?violet:ice;
  const m=b.mode,u=clamp(b.t/b.duration,0,1),walk=m==='pace'?Math.sin(14*b.t):0,leap=m==='leap',rush=m==='rush',sweep=m==='cleave',slam=m==='impact',broken=m==='stun'||m==='dead';
  let bend=1+Math.sin(t*3)*1.4+Math.abs(walk)*2,lean=0,hand=35,hy=-65,angle=-2.58,spread=0;
+ const crouch=m==='intro'?clamp((1-u)/.58,0,1):0,entry=crouch*crouch*(3-2*crouch);
+ if(entry){
+  bend+=22*entry;lean=18*entry;spread=25*entry;
+  hand+=17*entry;hy+=(11+Math.sin(t*3))*entry;angle+=.12*entry;
+ }
  if(m==='wind'){
   bend=5+u*10;lean=u*7;spread=u*6;
   switch(b.move){
@@ -465,7 +548,8 @@ function knight(b,t){
   facet(L,7,-1,10,-5,16,0,10,6);facet(U,9,0,11,-3,14,0,11,3);
  }
  // Split mantle, embroidered skirt and steel greaves.
- const dx=-59-tail,cy=neck+21+flap*5;
+ if(entry)oathMist(t,entry);
+ const dx=-59-tail-20*entry,cy=neck+21+flap*5+entry*9;
  poly(K,fx,neck,-23,neck-3,dx,cy-6,dx+8,cy-5,dx-7,cy+6,dx+17,cy,dx+8,cy+11,-32,cy+8,-52,cy+23,-19,cy+12,0,hip);
  poly(U,fx,neck,-19,neck-3,dx-2,cy-8,dx+16,cy-7,dx,cy+3,-33,cy-1,dx+12,cy+7,-17,cy+3,-19,cy+12,2,hip);
  poly(B,fx-4,neck,-21,neck-4,dx,cy-8,dx+15,cy-7,-45,cy-2,-24,cy-6,-44,cy+5,-16,cy-4);
@@ -473,7 +557,7 @@ function knight(b,t){
  poly(K,-9,hip-8,-36,hip+19,-30,hip+15,-54,-10,-38,-14,-46,-7,-21,-10,-12,-5,8,hip);
  poly(D,-10,hip,-27,hip+16,-18,hip+14,-44,-12,-30,-15,-38,-10,-20,-13);poly(N,-8,hip-6,-25,hip+13,-19,hip+12,-35,-15,-13,-26);
  function leg(side){
-  const X=(17+spread)*side+side*walk*10,Y=leap?(side>0?-21:-10):Math.min(0,-side*walk*9),kx=X*.8+7+(side>0?6:0),ky=(Y+hip)/2-3;
+  const X=(17+spread)*side+side*walk*10,Y=leap?(side>0?-21:-10):Math.min(0,-side*walk*9),kx=X*.8+7+(side>0?6:0),ky=(Y+hip)/2-3+(side>0?-11:6)*entry;
   poly(K,-9,hip-8,8,hip-9,kx+8,ky-2,X+5,Y-7,X+14,Y-3,X+14,Y,X-7,Y,X-6,Y-7,kx-9,ky+2,-6,hip+7);
   poly(N,0,hip-5,7,hip-4,kx+6,ky-3,kx-5,ky+4,kx-8,ky-4);poly(S,4,hip,8,hip,kx+5,ky-3,kx+2,ky-1);
   poly(S,kx-7,ky,kx+6,ky+1,X+4,Y-6,X-6,Y-4);poly(D,kx-6,ky,kx+2,ky+3,X+2,Y-8,X-4,Y-5);
@@ -484,7 +568,7 @@ function knight(b,t){
  leg(-1);leg(1);
  if(angle< -1.15)blade();
  // Breastplate with nested chevrons.
- c.save();c.translate(r(lean*.55),r(bend));
+ c.save();c.translate(r(lean*.55),r(bend-6*entry));
  poly(K,-21,-76,1,-87,23,-77,16,-55,11,-46,16,-33,1,-36,-7,-26,-20,-35,-15,-54,-22,-68);
  poly(N,-18,-71,-6,-80,20,-74,15,-56,5,-45,-11,-53);poly(S,-9,-71,11,-76,20,-72,12,-61,6,-51,0,-62);
  poly(D,-15,-68,4,-61,6,-48,-7,-55);poly(M,-8,-70,6,-67,18,-73,10,-65,6,-56,3,-65);
@@ -498,8 +582,8 @@ function knight(b,t){
   for(let j=0;j<5;j++){let x=ex+(hx-ex)*j/5,y=ey+(hY-ey)*j/5;linePx(x-4,y-2,x+1,y+1,S);linePx(x+1,y+1,x+4,y-2,j%2?M:L)}
   oval(hx,hY,6,6,K);oval(hx,hY-1,5,4,N);for(let i=-3;i<=3;i+=2)linePx(hx+i,hY-3,hx+i+1,hY+1,i===3?L:M);
  }
- arm(lean+11,neck+11,lean+20,neck+25,hand,hy);
- let freeY=broken||slam?-6:-28+bend*.5,freeX=rush?-38:-21+lean*.7;
+ arm(lean+11,neck+11-9*entry,lean+20+7*entry,neck+25-7*entry,hand,hy);
+ let freeY=broken||slam?-6:-28+bend*.5+8*entry,freeX=rush?-38:-21+lean*.7-6*entry;
  const grip=spin||m==='coil'||m==='focus'||plunge||m==='burst'||slam&&b.move==='dive';
  if(grip){freeX=hand-7*Math.cos(angle);freeY=hy-7*Math.sin(angle)}
  if(m==='wind'&&b.move==='sludge'){freeX=18;freeY=-25+22*u;oval(freeX,freeY,9,6,'#321840');oval(freeX,freeY-3,6,4,'#813fa6')}
@@ -513,9 +597,10 @@ function knight(b,t){
   poly(M,5,-18,7,-10,15,-2,17,6,11,1,5,-3,3,-1);poly(L,5,-17,6,-10,11,-6,7,1,4,-6);poly(W,6,-12,9,-8,7,-4);
   linePx(-7,7,2,9,M);linePx(2,9,16,6,L);linePx(-3,10,12,12,S);linePx(1,-6,-5,1,M);box(3,4,2,2,G);c.restore();
  }
- shoulder(lean+12,neck+11,1);shoulder(lean-12,neck+10,-1);
+ shoulder(lean+12,neck+11-9*entry,1);shoulder(lean-12-6*entry,neck+10+4*entry,-1);
  if(angle>=-1.15)blade();
- c.save();c.translate(r(fx),r(neck));
+ c.save();c.translate(r(fx+4*entry),r(neck+3*entry));
+ if(entry)c.transform(1,.28*entry,0,1,0,0);
  poly(K,-20,-6,8,-8,14,0,4,19,-4,13,-11,5,-23,1);poly(U,-21,-5,9,-7,12,0,5,14,3,8,1,12,-12,1);poly(B,-19,-5,2,-1,10,-5,4,7,-4,1,-7,3);linePx(-17,-5,-3,-2,F);linePx(-7,2,3,10,B);
  // Long horsehair crest and the pointed silver visor.
  let f=flap*5;
@@ -538,7 +623,7 @@ const moves={
 };
 const edges=x=>clamp(x,42,W-42);
 function newDuel(){
- boss={hp:1000,trail:1000,x:410,y:floor,face:-1,mode:'pace',move:'',duration:1.35,t:0,hits:0,
+ boss={hp:1000,trail:1000,x:410,y:floor,face:-1,mode:'intro',move:'',duration:1.05,t:0,hits:0,
   far:0,near:0,flash:0,chain:0,hold:0,anim:0,stacks:0,rites:0,pressure:0,lastClose:-5,counterCD:0,hit:false};
  elapsed=0;waves=[];mud=[];outcome='';endTimer=0;
 }
@@ -582,7 +667,7 @@ function harm(source,launch=0){
  if(launch||boss.stacks){
   const side=launch||Math.sign(p.x-boss.x)||boss.face;
   impulse(side,(launch?44:0)+boss.stacks*14,.19);
-  if(launch){p.wall=0;p.jumpKey=null;p.ground=false;p.air=.1;p.vy=-305;p.detach=.1}
+  if(launch){p.swim=false;p.wall=0;p.jumpKey=null;p.ground=false;p.air=.1;p.vy=-305;p.detach=.1}
  }
  numbers.push({x:p.x,y:p.y-50,t:0,player:true});emit(p.x,p.y-24,15,85,['#fa6c56','#ffd48d']);tone(265,41,.22,.07,'sawtooth');
  if(!p.hp)finish('loss');
@@ -668,6 +753,10 @@ function updateBoss(dt){
  b.anim+=dt;b.t+=dt;
  const u=clamp((b.t+1e-10)/b.duration,0,1),dx=p.x-b.x,d=Math.abs(dx),ahead=dx*b.face,low=p.y>floor-55;
  switch(b.mode){
+ case 'intro':
+  // The entrance replaces part of the initial walk, never the attack warning.
+  if(u===1)change('pace',.30);
+  break;
  case 'pace':{
   if(u===1){prepare(selectMove());break}
   if(d>117){b.face=Math.sign(dx);b.x=edges(b.x+b.face*dt*(hard?62:43))}
@@ -878,6 +967,7 @@ function pose(){if(p.hurt>0)return 36+Math.min(3,Math.floor((.2-p.hurt)*20));if(
  if(!p.ground){if(firing)return stepFrame(28,31,(.29-p.shot)*1000);if(p.air<.07)return 17;return p.vy< -85?18:p.vy<58?19:p.vy<205?20:21}
  if(Math.abs(p.v)>15)return (firing?40:8)+Math.floor(p.run)%8;if(firing)return stepFrame(24,27,(.29-p.shot)*1000);if(p.land>0)return p.land>.064?22:23;return stepFrame(0,7,p.rest*1000,true)}
 function update(dt){clock+=dt;if(used)tip+=dt;
+ while(p.wake.length&&clock-p.wake[0].born>=wakeLife)p.wake.shift();
  // Let the final hit fade during the result animation, even when combat stops.
  shake=Math.max(0,shake-dt);
  boss.flash=Math.max(0,boss.flash-dt);
@@ -885,6 +975,7 @@ function update(dt){clock+=dt;if(used)tip+=dt;
  if(beam){beam.t+=dt;if(beam.t>=.32)beam=null}
  if(outcome){endTimer-=dt;if(endTimer<=0&&!paused)pause(true)}
  else if(used){elapsed+=dt;updateCombat(dt);if(!outcome)updateBoss(dt);p.frame=pose()}
+ else if(boss.mode==='intro')boss.anim+=dt;
  for(let a of parts){a.life-=dt;a.x+=a.vx*dt;a.y+=a.vy*dt;a.vy+=345*dt*a.k;if(a.y>floor){a.y=floor;a.vy*=-.25;a.vx*=.6}}
  parts=parts.filter(a=>a.life>0);for(let a of clouds)a.t+=dt;clouds=clouds.filter(a=>a.t<.16);for(let a of ghosts)a.t-=dt;ghosts=ghosts.filter(a=>a.t>0);for(let a of marks)a.t-=dt;marks=marks.filter(a=>a.t>0);
  for(let a of shots){a.t+=dt;a.x+=a.d*dt*465;a.y+=a.vy*dt;a.vy+=12*dt;if(!outcome&&shotHits(a)){damageBoss(a);a.dead=true}else if(a.x<4||a.x>572||a.y>floor){emit(a.x,a.y,5,65,ink);a.dead=true}}shots=shots.filter(a=>!a.dead)}
@@ -900,7 +991,10 @@ function draw(){c.save();let par=r((288-p.x)/46);c.drawImage(pics[0],-6+par,0,58
  c.drawImage(pics[1],0,0);
  for(let i=0;i<56;i++){let x=(i*113+clock*(6+i%8)+6*Math.sin(clock+i))%600-12,y=(i*79+clock*(4+i%5)+5*Math.sin(clock*.84+i*3))%279-10;if(i%5===0){box(x,y,3,1,'#90983e');box(x+1,y-1,2,1,'#d5c962')}else{c.globalAlpha=.3+.24*Math.sin(i+clock*3);box(x,y,1+i%2,1,'#fff5af');c.globalAlpha=1}}
  drawRails();drawDuel();
- c.globalAlpha=.55;oval(p.x,floor+1,r(15-(floor-p.y)*.06),2,'#363339');for(let a of ghosts){c.globalAlpha=a.t*3;actor(a.f,a.x,a.y,a.d)}c.globalAlpha=p.inv>0&&Math.floor(clock*18)%2?.46:1;actor(p.frame,p.x,p.y,p.face);c.globalAlpha=1;
+ c.globalAlpha=.55;oval(p.x,floor+1,r(15-(floor-p.y)*.06),2,'#363339');for(let a of ghosts){c.globalAlpha=a.t*3;actor(a.f,a.x,a.y,a.d)}c.globalAlpha=1;
+ drawWake();c.globalAlpha=p.inv>0&&Math.floor(clock*18)%2?.46:1;
+ if(submerged())drawSwimmer();else actor(p.frame,p.x,p.y,p.face);
+ c.globalAlpha=1;
  drawCombat();for(let a of clouds)effect(a.i+Math.floor(a.t/.04),a.x,a.y,a.d);
  for(let a of parts){let s=Math.ceil(a.sz*a.life/a.max);box(a.x,a.y,s,s,a.col)}drawDamage();c.restore();if(hud){interfaceArt();drawEnergy()}$('nav').hidden=!hud;$('#hint').style.opacity=hud&&!used&&!paused?1:0;$('#touch').hidden=paused}
 let meter=null;
