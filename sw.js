@@ -1,6 +1,6 @@
 const root = self.registration.scope;
 const prefix = 'stillgate:' + root + ':';
-const cacheName = prefix + '4.2.0-1';
+const cacheName = prefix + '4.9.0-1';
 const home = new URL('index.html', root).href;
 const assets = [home, new URL('manifest.webmanifest', root).href, new URL('icon.png', root).href];
 self.addEventListener('install', event => event.waitUntil((async () => {
